@@ -1,0 +1,6 @@
+{
+  "name": "Pixel Pro Cam",
+  "description": "Simulador de futebol 3D em estilo pixel art com câmera Pro do Modo Carreira, estádio completo, torcida animada e jogabilidade interativa.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
