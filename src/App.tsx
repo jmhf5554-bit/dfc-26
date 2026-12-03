@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { MatchHud } from './components/MatchHud';
 import { PixelMatchEngine } from './game/matchEngine';
-import { MatchSettings, MatchSnapshot } from './game/types';
+import { MatchSettings, MatchSnapshot, PlayerHudTag } from './game/types';
 
 const INITIAL_SNAPSHOT: MatchSnapshot = {
   homeTeam: 'MCI',
@@ -32,6 +32,7 @@ const INITIAL_SETTINGS: MatchSettings = {
 export default function App() {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<PixelMatchEngine | null>(null);
+  const tagListenersRef = useRef(new Set<(tags: PlayerHudTag[]) => void>());
 
   const [snapshot, setSnapshot] = useState<MatchSnapshot>(INITIAL_SNAPSHOT);
   const [settings, setSettings] = useState<MatchSettings>(INITIAL_SETTINGS);
@@ -46,6 +47,10 @@ export default function App() {
     });
     engineRef.current = engine;
 
+    const unsubEngineTags = engine.subscribeTags((tags) => {
+      tagListenersRef.current.forEach((cb) => cb(tags));
+    });
+
     const onKey = (e: KeyboardEvent) => {
       if (e.code === 'KeyH' && !e.repeat) {
         setDockOpen((prev) => !prev);
@@ -54,10 +59,22 @@ export default function App() {
     window.addEventListener('keydown', onKey);
 
     return () => {
+      unsubEngineTags();
       window.removeEventListener('keydown', onKey);
       engine.dispose();
       engineRef.current = null;
     };
+  }, []);
+
+  const subscribeTags = useCallback((cb: (tags: PlayerHudTag[]) => void) => {
+    tagListenersRef.current.add(cb);
+    return () => {
+      tagListenersRef.current.delete(cb);
+    };
+  }, []);
+
+  const handleToggleDock = useCallback(() => {
+    setDockOpen((prev) => !prev);
   }, []);
 
   const handleUpdateSettings = useCallback((partial: Partial<MatchSettings>) => {
@@ -94,7 +111,8 @@ export default function App() {
         snapshot={snapshot}
         settings={settings}
         dockOpen={dockOpen}
-        onToggleDock={() => setDockOpen((prev) => !prev)}
+        subscribeTags={subscribeTags}
+        onToggleDock={handleToggleDock}
         onUpdateSettings={handleUpdateSettings}
         onResetPlay={handleResetPlay}
         onPass={handlePass}

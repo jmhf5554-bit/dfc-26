@@ -18,26 +18,19 @@ import {
   PixelResolutionPreset,
   PlayerHudTag,
 } from '../game/types';
+import { PlayerTagsOverlay } from './PlayerTagsOverlay';
 
 interface MatchHudProps {
   snapshot: MatchSnapshot;
   settings: MatchSettings;
   dockOpen: boolean;
+  subscribeTags: (cb: (tags: PlayerHudTag[]) => void) => () => void;
   onToggleDock: () => void;
   onUpdateSettings: (partial: Partial<MatchSettings>) => void;
   onResetPlay: () => void;
   onPass: () => void;
   onShotStart: () => void;
   onShotRelease: () => void;
-}
-
-interface PlacedTag {
-  tag: PlayerHudTag;
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-  scale: number;
 }
 
 function PixelHexBadge({ ovr }: { ovr: number }) {
@@ -63,148 +56,11 @@ function PixelHexBadge({ ovr }: { ovr: number }) {
   );
 }
 
-function overlapArea(
-  ax: number,
-  ay: number,
-  aw: number,
-  ah: number,
-  bx: number,
-  by: number,
-  bw: number,
-  bh: number,
-): number {
-  const padX = 6;
-  const padY = 5;
-  const aLeft = ax - aw / 2 - padX;
-  const aRight = ax + aw / 2 + padX;
-  const aTop = ay - ah - padY;
-  const aBottom = ay + padY;
-
-  const bLeft = bx - bw / 2 - padX;
-  const bRight = bx + bw / 2 + padX;
-  const bTop = by - bh - padY;
-  const bBottom = by + padY;
-
-  const ox = Math.max(0, Math.min(aRight, bRight) - Math.max(aLeft, bLeft));
-  const oy = Math.max(0, Math.min(aBottom, bBottom) - Math.max(aTop, bTop));
-  return ox * oy;
-}
-
-function resolveNonOverlappingTags(tags: PlayerHudTag[]): PlacedTag[] {
-  const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
-  const vh = typeof window !== 'undefined' ? window.innerHeight : 720;
-
-  // Priority: controlled player first, ball carrier second, then closest to camera
-  const prioritized = [...tags]
-    .sort((a, b) => {
-      if (a.isControlled !== b.isControlled) return a.isControlled ? -1 : 1;
-      if (a.hasBall !== b.hasBall) return a.hasBall ? -1 : 1;
-      return a.distance - b.distance;
-    })
-    .slice(0, 6);
-
-  const placed: PlacedTag[] = [];
-
-  for (const tag of prioritized) {
-    const scale = Math.max(0.74, Math.min(1.04, 1.15 - tag.distance * 0.008));
-    const w = (tag.name.length * 8 + 46) * scale;
-    const h = 42 * scale;
-
-    const minX = w / 2 + 10;
-    const maxX = Math.max(minX, vw - w / 2 - 10);
-    const minY = 92 + h;
-    const maxY = Math.max(minY, vh - 86);
-
-    const clampX = (x: number) => Math.max(minX, Math.min(maxX, x));
-    const clampY = (y: number) => Math.max(minY, Math.min(maxY, y));
-
-    const candidates: [number, number][] = [
-      [0, 0],
-      [0, -h - 6],
-      [-w * 0.65, -14],
-      [w * 0.65, -14],
-      [0, -(h + 6) * 2],
-      [-w * 0.8, -h - 10],
-      [w * 0.8, -h - 10],
-      [0, h + 10],
-      [-w * 0.9, 10],
-      [w * 0.9, 10],
-    ];
-
-    let bestX = clampX(tag.screenX);
-    let bestY = clampY(tag.screenY);
-    let bestScore = Infinity;
-
-    for (const [dx, dy] of candidates) {
-      const cx = clampX(tag.screenX + dx);
-      const cy = clampY(tag.screenY + dy);
-
-      let totalOverlap = 0;
-      for (const p of placed) {
-        totalOverlap += overlapArea(cx, cy, w, h, p.x, p.y, p.w, p.h);
-      }
-
-      const displacementPenalty = Math.hypot(cx - tag.screenX, cy - tag.screenY) * 0.01;
-      const score = totalOverlap * 100 + displacementPenalty;
-
-      if (totalOverlap === 0) {
-        bestX = cx;
-        bestY = cy;
-        bestScore = 0;
-        break;
-      }
-
-      if (score < bestScore) {
-        bestScore = score;
-        bestX = cx;
-        bestY = cy;
-      }
-    }
-
-    placed.push({ tag, x: bestX, y: bestY, w, h, scale });
-  }
-
-  return placed;
-}
-
-function PlayerNameplate({ item }: { item: PlacedTag }) {
-  const { tag, x, y, scale } = item;
-  const barColor = tag.isControlled
-    ? '#ef4444'
-    : tag.team === 'home'
-      ? '#facc15'
-      : '#38bdf8';
-
-  return (
-    <div
-      className="absolute pointer-events-none select-none flex flex-col items-center"
-      style={{
-        left: `${Math.round(x)}px`,
-        top: `${Math.round(y)}px`,
-        transform: `translate(-50%, -100%) scale(${scale.toFixed(3)})`,
-        transformOrigin: 'bottom center',
-        zIndex: tag.isControlled ? 120 : Math.round(100 - tag.distance),
-      }}
-    >
-      <div className="flex items-center gap-1 pr-2 pl-0.5 py-0.5 bg-[#09111f]/92 border border-slate-600/80 shadow-[0_3px_0_rgba(0,0,0,0.7)]">
-        <PixelHexBadge ovr={tag.ovr} />
-        <span className="font-pixel text-[11px] tracking-tight text-white leading-none whitespace-nowrap">
-          {tag.name}
-        </span>
-      </div>
-      <div className="w-16 h-[3px]" style={{ backgroundColor: barColor }} />
-      <div
-        className="w-0 h-0 border-l-[5px] border-r-[5px] border-t-[6px] border-l-transparent border-r-transparent"
-        style={{ borderTopColor: barColor }}
-      />
-    </div>
-  );
-}
-
-export const MatchHud: React.FC<MatchHudProps> = ({
+export const MatchHud: React.FC<MatchHudProps> = React.memo(({
   snapshot,
   settings,
   dockOpen,
+  subscribeTags,
   onToggleDock,
   onUpdateSettings,
   onResetPlay,
@@ -212,14 +68,10 @@ export const MatchHud: React.FC<MatchHudProps> = ({
   onShotStart,
   onShotRelease,
 }) => {
-  const placedTags = resolveNonOverlappingTags(snapshot.playerTags);
-
   return (
     <div className="absolute inset-0 pointer-events-none overflow-hidden">
-      {/* 1. Projected Pixel Player Nameplates (De-overlapped Hex OVR + Name) */}
-      {placedTags.map((item) => (
-        <PlayerNameplate key={item.tag.id} item={item} />
-      ))}
+      {/* 1. Zero-React-Rerender Projected Pixel Player Nameplates */}
+      <PlayerTagsOverlay subscribeTags={subscribeTags} />
 
       {/* 2. Top-Center Broadcast Scorebug */}
       <div className="absolute top-3 left-1/2 -translate-x-1/2 z-30 flex flex-col items-center">
@@ -482,4 +334,4 @@ export const MatchHud: React.FC<MatchHudProps> = ({
       </div>
     </div>
   );
-};
+});

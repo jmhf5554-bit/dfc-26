@@ -1,6 +1,5 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { matchAudio } from './audio';
 import {
   createBallTexture,
@@ -46,7 +45,7 @@ interface SimPlayer {
   mesh: THREE.Mesh;
   shadowMesh: THREE.Mesh;
   texture: THREE.CanvasTexture;
-  material: THREE.MeshStandardMaterial;
+  material: THREE.MeshLambertMaterial;
 }
 
 // Pre-allocated zero-GC scratch vectors
@@ -115,7 +114,14 @@ export class PixelMatchEngine {
   private frameId = 0;
   private lastTime = performance.now();
   private hudEmitAccum = 0;
+  private tagEmitAccum = 0;
+  private warmupTimer = 0;
+  private slowFrameCount = 0;
+  private lowPowerActive = false;
+  private lastSnapshotKey = '';
+
   private onSnapshot: (snap: MatchSnapshot) => void;
+  private tagListeners = new Set<(tags: PlayerHudTag[]) => void>();
   private webglError: string | null = null;
   private disposed = false;
 
@@ -125,6 +131,13 @@ export class PixelMatchEngine {
     this.container = container;
     this.onSnapshot = onSnapshot;
     this.init();
+  }
+
+  public subscribeTags(cb: (tags: PlayerHudTag[]) => void): () => void {
+    this.tagListeners.add(cb);
+    return () => {
+      this.tagListeners.delete(cb);
+    };
   }
 
   private detectSoftwareGl(): boolean {
@@ -149,19 +162,20 @@ export class PixelMatchEngine {
       this.renderer = new THREE.WebGLRenderer({
         antialias: !this.isSoftwareGl,
         powerPreference: 'high-performance',
+        stencil: false,
       });
     } catch {
       this.webglError = 'WebGL indisponível neste navegador.';
-      this.emitSnapshot();
+      this.emitSnapshot(true);
       return;
     }
 
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.14;
+    this.renderer.toneMappingExposure = 1.12;
     this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
-    this.renderer.shadowMap.type = this.isSoftwareGl ? THREE.BasicShadowMap : THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
 
     const canvas = this.renderer.domElement;
     canvas.className = 'crisp-canvas w-full h-full block';
@@ -175,16 +189,7 @@ export class PixelMatchEngine {
 
     this.scene = new THREE.Scene();
 
-    // Mandatory studio environment map via PMREMGenerator + RoomEnvironment
-    const pmremGenerator = new THREE.PMREMGenerator(this.renderer);
-    const roomEnv = new RoomEnvironment();
-    const envTex = pmremGenerator.fromScene(roomEnv, 0.04).texture;
-    this.scene.environment = envTex;
-    roomEnv.dispose();
-    pmremGenerator.dispose();
-    this.extraDisposables.push(envTex);
-
-    this.camera = new THREE.PerspectiveCamera(56, 16 / 9, 0.4, 320);
+    this.camera = new THREE.PerspectiveCamera(56, 16 / 9, 0.5, 290);
     this.camera.position.set(0, 4.6, 30);
 
     this.orbitControls = new OrbitControls(this.camera, canvas);
@@ -195,17 +200,17 @@ export class PixelMatchEngine {
     this.orbitControls.maxDistance = 120;
     this.orbitControls.enabled = false;
 
-    // 3-Point Stadium Lighting Rig
-    this.hemiLight = new THREE.HemisphereLight(0x60a5fa, 0x102819, 0.78);
+    // 3-Point Lightweight Stadium Lighting Rig
+    this.hemiLight = new THREE.HemisphereLight(0x60a5fa, 0x102819, 0.85);
     this.scene.add(this.hemiLight);
 
-    this.keyLight = new THREE.DirectionalLight(0xfff7ed, 2.0);
+    this.keyLight = new THREE.DirectionalLight(0xfff7ed, 1.9);
     this.keyLight.position.set(28, 54, 24);
     this.keyLight.castShadow = !this.isSoftwareGl;
-    this.keyLight.shadow.mapSize.set(this.isSoftwareGl ? 1024 : 2048, this.isSoftwareGl ? 1024 : 2048);
+    this.keyLight.shadow.mapSize.set(1024, 1024);
     this.keyLight.shadow.camera.near = 5;
-    this.keyLight.shadow.camera.far = 140;
-    const d = 58;
+    this.keyLight.shadow.camera.far = 130;
+    const d = 44;
     this.keyLight.shadow.camera.left = -d;
     this.keyLight.shadow.camera.right = d;
     this.keyLight.shadow.camera.top = d;
@@ -214,7 +219,7 @@ export class PixelMatchEngine {
     this.keyLight.shadow.normalBias = 0.02;
     this.scene.add(this.keyLight);
 
-    this.rimLight = new THREE.DirectionalLight(0x93c5fd, 0.9);
+    this.rimLight = new THREE.DirectionalLight(0x93c5fd, 0.85);
     this.rimLight.position.set(-30, 34, -45);
     this.scene.add(this.rimLight);
 
@@ -247,14 +252,10 @@ export class PixelMatchEngine {
 
   private buildBallAndIndicators() {
     const ballTex = createBallTexture();
-    const ballGeo = new THREE.SphereGeometry(this.ballRadius, 12, 10);
-    const ballMat = new THREE.MeshStandardMaterial({
-      map: ballTex,
-      roughness: 0.45,
-      metalness: 0.05,
-    });
+    const ballGeo = new THREE.SphereGeometry(this.ballRadius, 10, 8);
+    const ballMat = new THREE.MeshLambertMaterial({ map: ballTex });
     this.ballMesh = new THREE.Mesh(ballGeo, ballMat);
-    this.ballMesh.castShadow = true;
+    this.ballMesh.castShadow = !this.isSoftwareGl;
     this.ballMesh.position.copy(this.ballPos);
     this.scene.add(this.ballMesh);
 
@@ -529,17 +530,13 @@ export class PixelMatchEngine {
       texture.repeat.set(0.25, 0.5);
       texture.offset.set(0, 0.5);
 
-      const mat = new THREE.MeshStandardMaterial({
+      const mat = new THREE.MeshLambertMaterial({
         map: texture,
-        transparent: true,
         alphaTest: 0.4,
-        roughness: 0.85,
-        metalness: 0.0,
         side: THREE.DoubleSide,
       });
 
-      const geo = playerGeo.clone();
-      const mesh = new THREE.Mesh(geo, mat);
+      const mesh = new THREE.Mesh(playerGeo, mat);
       mesh.position.set(spec.pos[0], 1.1, spec.pos[1]);
       mesh.castShadow = !this.isSoftwareGl;
       this.scene.add(mesh);
@@ -548,7 +545,7 @@ export class PixelMatchEngine {
       shadowMesh.position.set(spec.pos[0], 0.03, spec.pos[1]);
       this.scene.add(shadowMesh);
 
-      this.extraDisposables.push(geo, texture, mat);
+      this.extraDisposables.push(texture, mat);
 
       this.players.push({
         id: spec.id,
@@ -603,24 +600,24 @@ export class PixelMatchEngine {
 
     if (atmo === 'night') {
       this.scene.background = new THREE.Color(0x0c1e3e);
-      this.scene.fog = new THREE.FogExp2(0x10264c, 0.0038);
+      this.scene.fog = new THREE.FogExp2(0x10264c, 0.0036);
       this.keyLight.color.setHex(0xfff9eb);
-      this.keyLight.intensity = 1.95;
-      this.hemiLight.color.setHex(0x4f9cf9);
-      this.hemiLight.groundColor.setHex(0x0d2618);
-      this.hemiLight.intensity = 0.78;
+      this.keyLight.intensity = 2.05;
+      this.hemiLight.color.setHex(0x60a5fa);
+      this.hemiLight.groundColor.setHex(0x123320);
+      this.hemiLight.intensity = 0.92;
       this.rimLight.color.setHex(0xbae6fd);
-      this.rimLight.intensity = 1.05;
+      this.rimLight.intensity = 0.95;
     } else {
       this.scene.background = new THREE.Color(0xc5e3ff);
-      this.scene.fog = new THREE.FogExp2(0xc5e3ff, 0.0028);
+      this.scene.fog = new THREE.FogExp2(0xc5e3ff, 0.0026);
       this.keyLight.color.setHex(0xfff7e6);
-      this.keyLight.intensity = 2.75;
+      this.keyLight.intensity = 2.65;
       this.hemiLight.color.setHex(0xdbeafe);
       this.hemiLight.groundColor.setHex(0x1b4d2e);
       this.hemiLight.intensity = 1.15;
       this.rimLight.color.setHex(0x93c5fd);
-      this.rimLight.intensity = 0.52;
+      this.rimLight.intensity = 0.5;
     }
   }
 
@@ -820,7 +817,10 @@ export class PixelMatchEngine {
     this.camera.updateProjectionMatrix();
 
     if (this.settings.pixelPreset === '1080p') {
-      this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
+      const rawDpr = Math.min(window.devicePixelRatio || 1, 2);
+      // Cap effective internal resolution at 1080p so weak HiDPI laptops don't render 4K
+      const cappedDpr = h > 0 ? Math.max(1, Math.min(rawDpr, 1080 / h)) : rawDpr;
+      this.renderer.setPixelRatio(this.isSoftwareGl || this.lowPowerActive ? 1 : cappedDpr);
       this.renderer.setSize(w, h, false);
       canvas.style.imageRendering = 'auto';
       canvas.classList.remove('pixelated-canvas');
@@ -853,7 +853,7 @@ export class PixelMatchEngine {
     cancelAnimationFrame(this.frameId);
     clearTimeout(this.frameId);
     this.webglError = 'Contexto WebGL perdido. Tentando restaurar...';
-    this.emitSnapshot();
+    this.emitSnapshot(true);
   };
 
   private handleContextRestored = () => {
@@ -893,15 +893,39 @@ export class PixelMatchEngine {
   private tick() {
     if (this.disposed) return;
     const now = performance.now();
-    const dt = Math.min(0.05, Math.max(0.001, (now - this.lastTime) / 1000));
+    const rawDt = Math.max(0.001, (now - this.lastTime) / 1000);
+    const dt = Math.min(0.05, rawDt);
     this.lastTime = now;
+
+    // Adaptive FPS guard for low-end PCs (ignores initial 1.5s warmup & tab-switch spikes)
+    this.warmupTimer += dt;
+    if (!this.isSoftwareGl && !this.lowPowerActive && this.warmupTimer > 1.5 && rawDt < 0.25) {
+      if (rawDt > 0.036) {
+        this.slowFrameCount++;
+        if (this.slowFrameCount >= 24) {
+          this.lowPowerActive = true;
+          this.renderer.shadowMap.enabled = false;
+          this.updateSize();
+        }
+      } else if (this.slowFrameCount > 0) {
+        this.slowFrameCount--;
+      }
+    }
 
     this.stepSimulation(dt);
     this.updateCamera(dt);
     this.renderer.render(this.scene, this.camera);
 
+    // Emit player screen coordinates directly to DOM overlay (zero React re-renders)
+    this.tagEmitAccum += dt;
+    if (this.tagEmitAccum >= 0.033) {
+      this.tagEmitAccum = 0;
+      this.emitTags();
+    }
+
+    // Only notify React HUD when discrete HUD values change
     this.hudEmitAccum += dt;
-    if (this.hudEmitAccum >= 0.045) {
+    if (this.hudEmitAccum >= 0.1) {
       this.hudEmitAccum = 0;
       this.emitSnapshot();
     }
@@ -1233,20 +1257,19 @@ export class PixelMatchEngine {
     const speed = Math.hypot(p.vel.x, p.vel.z);
 
     if (this.settings.cameraPreset === 'pro') {
-      // Classic FIFA Career Mode Pro Camera (Ref 1):
-      // Low behind the player, looking forward toward North Goal, tracking ball & player smoothly
       const focusX = THREE.MathUtils.lerp(p.pos.x, this.ballPos.x, 0.45);
       const focusZ = THREE.MathUtils.lerp(p.pos.z, this.ballPos.z, 0.45);
 
-      // Subtle lateral offset so the goal stays nicely framed
       _camGoalPos.set(focusX * 0.88, 4.75, focusZ + 11.2);
       _camGoalLook.set(focusX * 0.42, 2.2, Math.min(focusZ - 26, -24));
 
       const targetFov = 55 + Math.min(6, speed * 0.55);
-      this.camera.fov = THREE.MathUtils.damp(this.camera.fov, targetFov, 4, dt);
-      this.camera.updateProjectionMatrix();
+      const nextFov = THREE.MathUtils.damp(this.camera.fov, targetFov, 4, dt);
+      if (Math.abs(nextFov - this.camera.fov) > 0.02) {
+        this.camera.fov = nextFov;
+        this.camera.updateProjectionMatrix();
+      }
     } else if (this.settings.cameraPreset === 'pro-close') {
-      // Tighter low-angle Career Cam (Ref 2 close-up feel!)
       const focusX = THREE.MathUtils.lerp(p.pos.x, this.ballPos.x, 0.52);
       const focusZ = THREE.MathUtils.lerp(p.pos.z, this.ballPos.z, 0.52);
 
@@ -1254,14 +1277,19 @@ export class PixelMatchEngine {
       _camGoalLook.set(focusX * 0.55, 2.0, focusZ - 22);
 
       const targetFov = 58 + Math.min(5, speed * 0.45);
-      this.camera.fov = THREE.MathUtils.damp(this.camera.fov, targetFov, 4, dt);
-      this.camera.updateProjectionMatrix();
+      const nextFov = THREE.MathUtils.damp(this.camera.fov, targetFov, 4, dt);
+      if (Math.abs(nextFov - this.camera.fov) > 0.02) {
+        this.camera.fov = nextFov;
+        this.camera.updateProjectionMatrix();
+      }
     } else {
-      // Broadcast TV side-angle Pixel Camera
       _camGoalPos.set(34, 15.5, this.ballPos.z + 10);
       _camGoalLook.set(0, 1.2, this.ballPos.z - 3);
-      this.camera.fov = THREE.MathUtils.damp(this.camera.fov, 44, 4, dt);
-      this.camera.updateProjectionMatrix();
+      const nextFov = THREE.MathUtils.damp(this.camera.fov, 44, 4, dt);
+      if (Math.abs(nextFov - this.camera.fov) > 0.02) {
+        this.camera.fov = nextFov;
+        this.camera.updateProjectionMatrix();
+      }
     }
 
     this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, _camGoalPos.x, 5.5, dt);
@@ -1275,55 +1303,64 @@ export class PixelMatchEngine {
     this.camera.lookAt(_camLookCurrent);
   }
 
-  private emitSnapshot() {
-    const rect = this.container.getBoundingClientRect();
-    const w = rect.width || 1;
-    const h = rect.height || 1;
+  private emitTags() {
+    if (this.tagListeners.size === 0) return;
 
+    const w = this.container.clientWidth || 1;
+    const h = this.container.clientHeight || 1;
     const tags: PlayerHudTag[] = [];
+
     for (const p of this.players) {
       _proj.set(p.pos.x, 2.55, p.pos.z);
       const dist = _proj.distanceTo(this.camera.position);
+      if (dist >= 68) continue;
+
       _proj.project(this.camera);
-
       const visible = _proj.z > -1 && _proj.z < 1 && Math.abs(_proj.x) <= 1.04 && Math.abs(_proj.y) <= 1.02;
-      const sx = (_proj.x * 0.5 + 0.5) * w;
-      const sy = (-_proj.y * 0.5 + 0.5) * h;
+      if (!visible) continue;
 
-      // Keep floating nameplates for the closest/relevant players so screen stays clean
-      if (visible && dist < 68) {
-        tags.push({
-          id: p.id,
-          name: p.name,
-          ovr: p.ovr,
-          number: p.number,
-          team: p.team,
-          isControlled: p.id === this.controlledId,
-          hasBall: p.pos.distanceTo(this.ballPos) < 1.75,
-          screenX: sx,
-          screenY: sy,
-          visible,
-          distance: dist,
-        });
-      }
+      tags.push({
+        id: p.id,
+        name: p.name,
+        ovr: p.ovr,
+        number: p.number,
+        team: p.team,
+        isControlled: p.id === this.controlledId,
+        hasBall: p.pos.distanceTo(this.ballPos) < 1.75,
+        screenX: (_proj.x * 0.5 + 0.5) * w,
+        screenY: (-_proj.y * 0.5 + 0.5) * h,
+        visible,
+        distance: dist,
+      });
     }
 
+    this.tagListeners.forEach((cb) => cb(tags));
+  }
+
+  private emitSnapshot(force = false) {
     const controlled = this.getControlledPlayer();
+    const minute = Math.min(90, Math.floor(this.matchSeconds / 60));
+    const stamina = Math.round(this.stamina);
+    const shotStep = this.isChargingShot ? Math.round(this.shotCharge * 50) : 0;
+    const key = `${this.homeScore}-${this.awayScore}-${minute}-${this.isChargingShot}-${shotStep}-${this.goalBanner?.scorer ?? ''}-${controlled.id}-${stamina}-${this.settings.autoPlay}-${this.webglError ?? ''}`;
+
+    if (!force && key === this.lastSnapshotKey) return;
+    this.lastSnapshotKey = key;
 
     this.onSnapshot({
       homeTeam: 'MCI',
       awayTeam: 'LAZ',
       homeScore: this.homeScore,
       awayScore: this.awayScore,
-      matchMinute: Math.min(90, Math.floor(this.matchSeconds / 60)),
+      matchMinute: minute,
       competitionLabel: 'CAMPEÕES · LIGA J7/8',
       shotPower: this.shotCharge,
       isChargingShot: this.isChargingShot,
       goalBanner: this.goalBanner,
       controlledPlayerName: controlled.name,
       controlledPlayerOvr: controlled.ovr,
-      stamina: Math.round(this.stamina),
-      playerTags: tags,
+      stamina,
+      playerTags: [],
       autoPlay: this.settings.autoPlay,
       webglError: this.webglError,
     });

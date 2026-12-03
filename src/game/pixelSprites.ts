@@ -242,13 +242,21 @@ export function createPitchTexture(): THREE.CanvasTexture {
   const bands = 18;
   const bandH = h / bands;
   for (let i = 0; i < bands; i++) {
-    ctx.fillStyle = i % 2 === 0 ? '#1f6f3b' : '#257d44';
+    ctx.fillStyle = i % 2 === 0 ? '#1f723d' : '#268247';
     ctx.fillRect(0, Math.floor(i * bandH), w, Math.ceil(bandH));
   }
 
-  // Subtle pixel turf grain (deterministic pseudo-random for crispness)
-  for (let y = 0; y < h; y += 2) {
-    for (let x = 0; x < w; x += 2) {
+  // Baked stadium floodlight illumination (brighter across center & boxes, deeper edges)
+  const lightGrad = ctx.createRadialGradient(w / 2, h / 2, h * 0.08, w / 2, h / 2, h * 0.62);
+  lightGrad.addColorStop(0, 'rgba(187, 247, 208, 0.14)');
+  lightGrad.addColorStop(0.65, 'rgba(0, 0, 0, 0)');
+  lightGrad.addColorStop(1, 'rgba(4, 16, 10, 0.28)');
+  ctx.fillStyle = lightGrad;
+  ctx.fillRect(0, 0, w, h);
+
+  // Subtle pixel turf grain (4px block step for fast init & crisp voxel read)
+  for (let y = 0; y < h; y += 4) {
+    for (let x = 0; x < w; x += 4) {
       const hash = ((x * 73856093) ^ (y * 19349663)) & 255;
       if (hash < 28) {
         ctx.fillStyle = 'rgba(255,255,255,0.035)';
