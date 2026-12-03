@@ -23,7 +23,7 @@ const INITIAL_SNAPSHOT: MatchSnapshot = {
 
 const INITIAL_SETTINGS: MatchSettings = {
   cameraPreset: 'pro',
-  pixelPreset: 'classic',
+  pixelPreset: '1080p',
   atmosphere: 'night',
   autoPlay: false,
   muted: false,

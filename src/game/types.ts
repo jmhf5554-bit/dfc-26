@@ -1,5 +1,5 @@
 export type CameraPreset = 'pro' | 'pro-close' | 'broadcast' | 'orbit';
-export type PixelResolutionPreset = 'ultra' | 'classic' | 'crisp';
+export type PixelResolutionPreset = '1080p' | '720p' | '240p';
 export type StadiumAtmosphere = 'night' | 'day';
 export type TeamId = 'home' | 'away';
 

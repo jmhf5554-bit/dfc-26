@@ -23,7 +23,6 @@ import {
   CameraPreset,
   MatchSettings,
   MatchSnapshot,
-  PixelResolutionPreset,
   PlayerHudTag,
   StadiumAtmosphere,
   TeamId,
@@ -59,12 +58,6 @@ const _camGoalLook = new THREE.Vector3();
 const _camLookCurrent = new THREE.Vector3(0, 1.4, -35);
 const _proj = new THREE.Vector3();
 
-const PIXEL_HEIGHT_MAP: Record<PixelResolutionPreset, number> = {
-  ultra: 180,
-  classic: 240,
-  crisp: 320,
-};
-
 export class PixelMatchEngine {
   private container: HTMLElement;
   private renderer!: THREE.WebGLRenderer;
@@ -94,7 +87,7 @@ export class PixelMatchEngine {
 
   private settings: MatchSettings = {
     cameraPreset: 'pro',
-    pixelPreset: 'classic',
+    pixelPreset: '1080p',
     atmosphere: 'night',
     autoPlay: false,
     muted: false,
@@ -154,7 +147,7 @@ export class PixelMatchEngine {
 
     try {
       this.renderer = new THREE.WebGLRenderer({
-        antialias: false,
+        antialias: !this.isSoftwareGl,
         powerPreference: 'high-performance',
       });
     } catch {
@@ -165,15 +158,16 @@ export class PixelMatchEngine {
 
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.12;
-    this.renderer.setPixelRatio(1);
+    this.renderer.toneMappingExposure = 1.14;
+    this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
-    this.renderer.shadowMap.type = THREE.BasicShadowMap;
+    this.renderer.shadowMap.type = this.isSoftwareGl ? THREE.BasicShadowMap : THREE.PCFSoftShadowMap;
 
     const canvas = this.renderer.domElement;
-    canvas.className = 'pixelated-canvas w-full h-full block';
+    canvas.className = 'crisp-canvas w-full h-full block';
     canvas.style.width = '100%';
     canvas.style.height = '100%';
+    canvas.style.imageRendering = 'auto';
     this.container.appendChild(canvas);
 
     canvas.addEventListener('webglcontextlost', this.handleContextLost);
@@ -190,7 +184,7 @@ export class PixelMatchEngine {
     pmremGenerator.dispose();
     this.extraDisposables.push(envTex);
 
-    this.camera = new THREE.PerspectiveCamera(56, 16 / 9, 0.4, 300);
+    this.camera = new THREE.PerspectiveCamera(56, 16 / 9, 0.4, 320);
     this.camera.position.set(0, 4.6, 30);
 
     this.orbitControls = new OrbitControls(this.camera, canvas);
@@ -202,13 +196,13 @@ export class PixelMatchEngine {
     this.orbitControls.enabled = false;
 
     // 3-Point Stadium Lighting Rig
-    this.hemiLight = new THREE.HemisphereLight(0x60a5fa, 0x102819, 0.75);
+    this.hemiLight = new THREE.HemisphereLight(0x60a5fa, 0x102819, 0.78);
     this.scene.add(this.hemiLight);
 
-    this.keyLight = new THREE.DirectionalLight(0xfff7ed, 2.2);
-    this.keyLight.position.set(28, 52, 24);
+    this.keyLight = new THREE.DirectionalLight(0xfff7ed, 2.0);
+    this.keyLight.position.set(28, 54, 24);
     this.keyLight.castShadow = !this.isSoftwareGl;
-    this.keyLight.shadow.mapSize.set(1024, 1024);
+    this.keyLight.shadow.mapSize.set(this.isSoftwareGl ? 1024 : 2048, this.isSoftwareGl ? 1024 : 2048);
     this.keyLight.shadow.camera.near = 5;
     this.keyLight.shadow.camera.far = 140;
     const d = 58;
@@ -220,7 +214,7 @@ export class PixelMatchEngine {
     this.keyLight.shadow.normalBias = 0.02;
     this.scene.add(this.keyLight);
 
-    this.rimLight = new THREE.DirectionalLight(0x93c5fd, 0.85);
+    this.rimLight = new THREE.DirectionalLight(0x93c5fd, 0.9);
     this.rimLight.position.set(-30, 34, -45);
     this.scene.add(this.rimLight);
 
@@ -605,28 +599,28 @@ export class PixelMatchEngine {
   }
 
   private applyAtmosphere(atmo: StadiumAtmosphere) {
+    this.stadium.setAtmosphere(atmo);
+
     if (atmo === 'night') {
-      this.scene.background = new THREE.Color(0x071226);
-      this.scene.fog = new THREE.FogExp2(0x071226, 0.0055);
-      this.keyLight.color.setHex(0xfffbeb);
-      this.keyLight.intensity = 2.15;
-      this.hemiLight.color.setHex(0x38bdf8);
-      this.hemiLight.groundColor.setHex(0x0c2417);
-      this.hemiLight.intensity = 0.72;
-      this.rimLight.intensity = 0.95;
-      this.stadium.roofLights.forEach((l) => (l.intensity = 1.15));
-      this.stadium.floodlightGlowMaterials.forEach((m) => m.color.setHex(0xf8fafc));
+      this.scene.background = new THREE.Color(0x0c1e3e);
+      this.scene.fog = new THREE.FogExp2(0x10264c, 0.0038);
+      this.keyLight.color.setHex(0xfff9eb);
+      this.keyLight.intensity = 1.95;
+      this.hemiLight.color.setHex(0x4f9cf9);
+      this.hemiLight.groundColor.setHex(0x0d2618);
+      this.hemiLight.intensity = 0.78;
+      this.rimLight.color.setHex(0xbae6fd);
+      this.rimLight.intensity = 1.05;
     } else {
-      this.scene.background = new THREE.Color(0x93c5fd);
-      this.scene.fog = new THREE.FogExp2(0x93c5fd, 0.0042);
-      this.keyLight.color.setHex(0xfff7ed);
-      this.keyLight.intensity = 2.6;
-      this.hemiLight.color.setHex(0xe0f2fe);
+      this.scene.background = new THREE.Color(0xc5e3ff);
+      this.scene.fog = new THREE.FogExp2(0xc5e3ff, 0.0028);
+      this.keyLight.color.setHex(0xfff7e6);
+      this.keyLight.intensity = 2.75;
+      this.hemiLight.color.setHex(0xdbeafe);
       this.hemiLight.groundColor.setHex(0x1b4d2e);
-      this.hemiLight.intensity = 1.05;
-      this.rimLight.intensity = 0.45;
-      this.stadium.roofLights.forEach((l) => (l.intensity = 0.15));
-      this.stadium.floodlightGlowMaterials.forEach((m) => m.color.setHex(0xcbd5e1));
+      this.hemiLight.intensity = 1.15;
+      this.rimLight.color.setHex(0x93c5fd);
+      this.rimLight.intensity = 0.52;
     }
   }
 
@@ -818,15 +812,40 @@ export class PixelMatchEngine {
   private updateSize() {
     if (!this.renderer || !this.container) return;
     const rect = this.container.getBoundingClientRect();
-    const w = Math.max(1, rect.width);
-    const h = Math.max(1, rect.height);
-
-    const pixelH = PIXEL_HEIGHT_MAP[this.settings.pixelPreset];
-    const pixelW = Math.max(160, Math.round((pixelH * w) / h));
+    const w = Math.max(1, Math.round(rect.width));
+    const h = Math.max(1, Math.round(rect.height));
+    const canvas = this.renderer.domElement;
 
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
-    this.renderer.setSize(pixelW, pixelH, false);
+
+    if (this.settings.pixelPreset === '1080p') {
+      this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
+      this.renderer.setSize(w, h, false);
+      canvas.style.imageRendering = 'auto';
+      canvas.classList.remove('pixelated-canvas');
+      canvas.classList.add('crisp-canvas');
+    } else if (this.settings.pixelPreset === '720p') {
+      this.renderer.setPixelRatio(1);
+      const scale = 0.67;
+      const targetW = Math.max(320, Math.round(w * scale));
+      const targetH = Math.max(180, Math.round(h * scale));
+      this.renderer.setSize(targetW, targetH, false);
+      canvas.style.imageRendering = 'auto';
+      canvas.classList.remove('pixelated-canvas');
+      canvas.classList.add('crisp-canvas');
+    } else {
+      this.renderer.setPixelRatio(1);
+      const pixelH = 240;
+      const pixelW = Math.max(160, Math.round((pixelH * w) / h));
+      this.renderer.setSize(pixelW, pixelH, false);
+      canvas.style.imageRendering = 'pixelated';
+      canvas.classList.remove('crisp-canvas');
+      canvas.classList.add('pixelated-canvas');
+    }
+
+    canvas.style.width = '100%';
+    canvas.style.height = '100%';
   }
 
   private handleContextLost = (e: Event) => {

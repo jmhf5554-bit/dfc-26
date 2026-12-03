@@ -574,3 +574,118 @@ export function createContactShadowTexture(): THREE.CanvasTexture {
 
   return makePixelTexture(canvas);
 }
+
+/**
+ * Generates high-contrast sky dome gradient texture for Day or Night stadium modes
+ */
+export function createSkyGradientTexture(mode: 'night' | 'day'): THREE.CanvasTexture {
+  const w = 512;
+  const h = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d')!;
+
+  const grad = ctx.createLinearGradient(0, 0, 0, h);
+  if (mode === 'night') {
+    grad.addColorStop(0.0, '#020510');
+    grad.addColorStop(0.28, '#061128');
+    grad.addColorStop(0.45, '#0f2752');
+    grad.addColorStop(0.54, '#1b4378');
+    grad.addColorStop(0.65, '#0b182e');
+    grad.addColorStop(1.0, '#050b16');
+  } else {
+    grad.addColorStop(0.0, '#1353b8');
+    grad.addColorStop(0.28, '#3081e8');
+    grad.addColorStop(0.46, '#7ac0ff');
+    grad.addColorStop(0.55, '#dbeeff');
+    grad.addColorStop(0.66, '#7cb0db');
+    grad.addColorStop(1.0, '#183022');
+  }
+
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, w, h);
+
+  if (mode === 'night') {
+    // Crisp sparse stars in upper night hemisphere
+    for (let i = 0; i < 140; i++) {
+      const sx = ((i * 197 + 31) % w);
+      const sy = ((i * 89 + 13) % Math.floor(h * 0.42));
+      const size = i % 7 === 0 ? 2 : 1;
+      const alpha = 0.3 + ((i * 53) % 70) / 100;
+      ctx.fillStyle = `rgba(224, 242, 254, ${alpha.toFixed(2)})`;
+      ctx.fillRect(sx, sy, size, size);
+    }
+  } else {
+    // Stylized blocky voxel-art clouds near mid-horizon
+    const clouds = [
+      [34, 82, 48, 10],
+      [140, 68, 66, 12],
+      [258, 88, 52, 9],
+      [372, 72, 74, 12],
+      [458, 92, 42, 8],
+    ];
+    clouds.forEach(([cx, cy, cw, ch]) => {
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
+      ctx.fillRect(cx, cy, cw, ch);
+      ctx.fillRect(cx + 8, cy - 6, cw - 18, 6);
+      ctx.fillStyle = 'rgba(203, 229, 255, 0.65)';
+      ctx.fillRect(cx + 2, cy + ch - 3, cw - 4, 3);
+    });
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.minFilter = THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/**
+ * Generates crisp multi-cell LED floodlight bank texture
+ */
+export function createFloodlightPanelTexture(lit: boolean): THREE.CanvasTexture {
+  const w = 64;
+  const h = 32;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d')!;
+  ctx.imageSmoothingEnabled = false;
+
+  ctx.fillStyle = '#0f172a';
+  ctx.fillRect(0, 0, w, h);
+
+  const cols = 4;
+  const rows = 2;
+  const pad = 2;
+  const cellW = (w - pad * (cols + 1)) / cols;
+  const cellH = (h - pad * (rows + 1)) / rows;
+
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const x = Math.round(pad + c * (cellW + pad));
+      const y = Math.round(pad + r * (cellH + pad));
+      const cw = Math.round(cellW);
+      const ch = Math.round(cellH);
+
+      if (lit) {
+        ctx.fillStyle = '#fef9c3';
+        ctx.fillRect(x, y, cw, ch);
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(x + 2, y + 2, cw - 4, ch - 4);
+      } else {
+        ctx.fillStyle = '#475569';
+        ctx.fillRect(x, y, cw, ch);
+        ctx.fillStyle = '#64748b';
+        ctx.fillRect(x + 2, y + 2, cw - 4, ch - 4);
+      }
+    }
+  }
+
+  return makePixelTexture(canvas);
+}
+

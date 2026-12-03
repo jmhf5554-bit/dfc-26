@@ -2,9 +2,11 @@ import * as THREE from 'three';
 import {
   createClubCrestTexture,
   createCrowdTexture,
+  createFloodlightPanelTexture,
   createGoalNetTexture,
   createLedBoardTexture,
   createPitchTexture,
+  createSkyGradientTexture,
 } from './pixelSprites';
 
 export interface StadiumRig {
@@ -13,7 +15,10 @@ export interface StadiumRig {
   crowdTextures: [THREE.CanvasTexture, THREE.CanvasTexture];
   crowdMaterials: THREE.MeshStandardMaterial[];
   floodlightGlowMaterials: THREE.MeshBasicMaterial[];
+  floodlightSpotLights: THREE.SpotLight[];
+  floodlightBeamMeshes: THREE.Mesh[];
   roofLights: THREE.PointLight[];
+  setAtmosphere: (mode: 'night' | 'day') => void;
   dispose: () => void;
 }
 
@@ -388,25 +393,78 @@ export function buildStadium(): StadiumRig {
     group.add(stand);
   };
 
-  buildStand(92, 0, -58, 0, true);
-  buildStand(92, 0, 58, Math.PI, false);
-  buildStand(118, -42, 0, Math.PI / 2, false);
-  buildStand(118, 42, 0, -Math.PI / 2, false);
+  buildStand(90, 0, -58, 0, true);
+  buildStand(90, 0, 58, Math.PI, false);
+  buildStand(116, -42, 0, Math.PI / 2, false);
+  buildStand(116, 42, 0, -Math.PI / 2, false);
 
-  // 7. 4 Corner Floodlight Towers
+  // 7. Procedural High-Contrast Sky Dome (Day & Night Gradients)
+  const skyNightTex = createSkyGradientTexture('night');
+  const skyDayTex = createSkyGradientTexture('day');
+  const skyGeo = new THREE.SphereGeometry(225, 32, 20);
+  const skyMat = new THREE.MeshBasicMaterial({
+    map: skyNightTex,
+    side: THREE.BackSide,
+    depthWrite: false,
+    fog: false,
+  });
+  const skyDome = new THREE.Mesh(skyGeo, skyMat);
+  skyDome.renderOrder = -10;
+  group.add(skyDome);
+  disposables.push(skyNightTex, skyDayTex, skyGeo, skyMat);
+
+  // 8. 4 Corner Floodlight Towers (Crisp silhouette in corner plazas, zero roof clipping)
   const floodlightGlowMaterials: THREE.MeshBasicMaterial[] = [];
+  const floodlightSpotLights: THREE.SpotLight[] = [];
+  const floodlightBeamMeshes: THREE.Mesh[] = [];
   const roofLights: THREE.PointLight[] = [];
 
-  const towerPoleGeo = new THREE.BoxGeometry(1.6, 30, 1.6);
-  const floodHeadGeo = new THREE.BoxGeometry(7.5, 4.2, 1.2);
-  const floodPanelGeo = new THREE.PlaneGeometry(6.8, 3.4);
-  disposables.push(towerPoleGeo, floodHeadGeo, floodPanelGeo);
+  const floodLitTex = createFloodlightPanelTexture(true);
+  const floodOffTex = createFloodlightPanelTexture(false);
+
+  const plinthGeo = new THREE.BoxGeometry(3.4, 2.4, 3.4);
+  const lowerMastGeo = new THREE.BoxGeometry(1.5, 22, 1.5);
+  const upperMastGeo = new THREE.BoxGeometry(1.05, 13.5, 1.05);
+  const braceGeo = new THREE.BoxGeometry(2.1, 0.4, 2.1);
+  const armGeo = new THREE.BoxGeometry(8.8, 0.55, 0.9);
+  const floodHousingGeo = new THREE.BoxGeometry(8.2, 4.4, 1.1);
+  const visorTopGeo = new THREE.BoxGeometry(8.4, 0.28, 1.7);
+  const visorSideGeo = new THREE.BoxGeometry(0.28, 4.6, 1.7);
+  const floodPanelGeo = new THREE.PlaneGeometry(7.6, 3.8);
+  const beamGeo = new THREE.ConeGeometry(13.5, 34, 10, 1, true);
+  beamGeo.translate(0, -17, 0);
+  beamGeo.rotateX(-Math.PI / 2);
+
+  const beamMat = new THREE.MeshBasicMaterial({
+    color: 0xe0f2fe,
+    transparent: true,
+    opacity: 0.045,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+
+  disposables.push(
+    floodLitTex,
+    floodOffTex,
+    plinthGeo,
+    lowerMastGeo,
+    upperMastGeo,
+    braceGeo,
+    armGeo,
+    floodHousingGeo,
+    visorTopGeo,
+    visorSideGeo,
+    floodPanelGeo,
+    beamGeo,
+    beamMat,
+  );
 
   const towerPositions: [number, number][] = [
-    [-46, -60],
-    [46, -60],
-    [-46, 60],
-    [46, 60],
+    [-53.5, -67.5],
+    [53.5, -67.5],
+    [-53.5, 67.5],
+    [53.5, 67.5],
   ];
 
   towerPositions.forEach(([tx, tz]) => {
@@ -414,32 +472,109 @@ export function buildStadium(): StadiumRig {
     tower.position.set(tx, 0, tz);
     tower.lookAt(0, 0, 0);
 
-    const pole = new THREE.Mesh(towerPoleGeo, steelDarkMat);
-    pole.position.y = 15;
-    tower.add(pole);
+    // Grounded concrete corner plinth
+    const plinth = new THREE.Mesh(plinthGeo, concreteMat);
+    plinth.position.y = 1.2;
+    tower.add(plinth);
 
-    const head = new THREE.Mesh(floodHeadGeo, steelDarkMat);
-    head.position.set(0, 30.5, 0.6);
-    head.rotation.x = 0.42;
-    tower.add(head);
+    // Tapered two-stage steel mast + structural collars for clean architectural silhouette
+    const lowerMast = new THREE.Mesh(lowerMastGeo, steelDarkMat);
+    lowerMast.position.y = 12.2;
+    tower.add(lowerMast);
 
-    const glowMat = new THREE.MeshBasicMaterial({ color: 0xf8fafc });
+    const upperMast = new THREE.Mesh(upperMastGeo, steelRoofMat);
+    upperMast.position.y = 29.2;
+    tower.add(upperMast);
+
+    [16, 23, 30].forEach((by) => {
+      const brace = new THREE.Mesh(braceGeo, steelDarkMat);
+      brace.position.y = by;
+      tower.add(brace);
+    });
+
+    // Horizontal cross-arm mount
+    const arm = new THREE.Mesh(armGeo, steelDarkMat);
+    arm.position.set(0, 35.4, 0.45);
+    tower.add(arm);
+
+    // Floodlight head assembly with dark crisp visors
+    const headGroup = new THREE.Group();
+    headGroup.position.set(0, 36.2, 0.95);
+    headGroup.rotation.x = 0.42;
+
+    const housing = new THREE.Mesh(floodHousingGeo, steelDarkMat);
+    headGroup.add(housing);
+
+    const topVisor = new THREE.Mesh(visorTopGeo, steelDarkMat);
+    topVisor.position.set(0, 2.25, 0.35);
+    headGroup.add(topVisor);
+
+    const leftVisor = new THREE.Mesh(visorSideGeo, steelDarkMat);
+    leftVisor.position.set(-4.15, 0, 0.35);
+    headGroup.add(leftVisor);
+
+    const rightVisor = new THREE.Mesh(visorSideGeo, steelDarkMat);
+    rightVisor.position.set(4.15, 0, 0.35);
+    headGroup.add(rightVisor);
+
+    const glowMat = new THREE.MeshBasicMaterial({
+      map: floodLitTex,
+      color: 0xffffff,
+    });
     const panel = new THREE.Mesh(floodPanelGeo, glowMat);
-    panel.position.set(0, 30.5, 1.25);
-    panel.rotation.x = 0.42;
-    tower.add(panel);
+    panel.position.set(0, 0, 0.58);
+    headGroup.add(panel);
 
+    // Subtle volumetric floodlight beam cone
+    const beam = new THREE.Mesh(beamGeo, beamMat);
+    beam.position.set(0, 0, 0.7);
+    headGroup.add(beam);
+    floodlightBeamMeshes.push(beam);
+
+    tower.add(headGroup);
     floodlightGlowMaterials.push(glowMat);
     disposables.push(glowMat);
 
-    // Subtle stadium floodlight fill
-    const pLight = new THREE.PointLight(0xe0f2fe, 0.9, 130, 1.1);
-    pLight.position.set(tx * 0.85, 28, tz * 0.85);
+    // Aimed SpotLight illuminating the pitch from each corner tower
+    const spot = new THREE.SpotLight(0xeef6ff, 110, 175, Math.PI / 3.4, 0.55, 1.15);
+    spot.position.set(tx * 0.92, 35.5, tz * 0.92);
+    spot.target.position.set(tx * 0.2, 0, tz * 0.2);
+    group.add(spot);
+    group.add(spot.target);
+    floodlightSpotLights.push(spot);
+
+    // Soft canopy bounce fill
+    const pLight = new THREE.PointLight(0xdbeafe, 0.85, 130, 1.1);
+    pLight.position.set(tx * 0.8, 27, tz * 0.8);
     group.add(pLight);
     roofLights.push(pLight);
 
     group.add(tower);
   });
+
+  const setAtmosphere = (mode: 'night' | 'day') => {
+    const isNight = mode === 'night';
+    skyMat.map = isNight ? skyNightTex : skyDayTex;
+    skyMat.needsUpdate = true;
+
+    floodlightGlowMaterials.forEach((m) => {
+      m.map = isNight ? floodLitTex : floodOffTex;
+      m.color.setHex(isNight ? 0xffffff : 0xcbd5e1);
+      m.needsUpdate = true;
+    });
+
+    floodlightBeamMeshes.forEach((b) => {
+      b.visible = isNight;
+    });
+
+    floodlightSpotLights.forEach((s) => {
+      s.intensity = isNight ? 115 : 8;
+    });
+
+    roofLights.forEach((l) => {
+      l.intensity = isNight ? 0.95 : 0.15;
+    });
+  };
 
   return {
     group,
@@ -447,7 +582,10 @@ export function buildStadium(): StadiumRig {
     crowdTextures: [crowdTexA, crowdTexB],
     crowdMaterials: [crowdMatEnd, crowdMatSide],
     floodlightGlowMaterials,
+    floodlightSpotLights,
+    floodlightBeamMeshes,
     roofLights,
+    setAtmosphere,
     dispose: () => {
       disposables.forEach((d) => d.dispose());
     },
